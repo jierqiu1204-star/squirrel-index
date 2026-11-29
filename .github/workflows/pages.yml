@@ -1,0 +1,47 @@
+name: Publish GitSkills index
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      snapshot:
+        description: GitSkills snapshot release tag
+        required: true
+        type: string
+
+concurrency:
+  group: github-pages
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+    environment:
+      name: github-pages
+      url: ${{ steps.pages.outputs.page_url }}
+    steps:
+      - name: Download and verify snapshot
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SNAPSHOT: ${{ github.event.release.tag_name || inputs.snapshot }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$SNAPSHOT" =~ ^gitskills-[0-9]{4}-[0-9]{2}-[0-9a-f]{12}$ ]]
+          gh release download "$SNAPSHOT" --repo "$GITHUB_REPOSITORY" \
+            --pattern "$SNAPSHOT.tar.gz" --pattern "$SNAPSHOT.tar.gz.sha256"
+          sha256sum --check "$SNAPSHOT.tar.gz.sha256"
+          mkdir _site
+          tar -xzf "$SNAPSHOT.tar.gz" --no-same-owner --no-same-permissions -C _site
+          python -c 'import json, os, pathlib; root = pathlib.Path("_site"); m = json.loads((root / "latest.json").read_bytes()); snapshot = os.environ["SNAPSHOT"]; assert m["schema"] == 1 and m["snapshot"] == snapshot and m["license"] == "CC-BY-4.0"; files = list((root / "v1" / snapshot).glob("*/*.json.gz")); assert len(files) == m["shard_count"]; assert sum(p.stat().st_size for p in files) == m["compressed_bytes"]'
+      - uses: actions/configure-pages@v5
+      - uses: actions/upload-pages-artifact@v4
+        with:
+          path: _site
+      - uses: actions/deploy-pages@v4
+        id: pages
